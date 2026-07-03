@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   MessageSquare, Users, BookOpen, Code2, Sparkles, 
   ShieldCheck, Heart, User, ExternalLink
 } from 'lucide-react';
-import { UserStatus } from './types';
+import { UserStatus, Lesson } from './types';
+import { lessonsData as fallbackLessons } from './data/lessonsData';
 
 // Importing our modular subcomponents
 import TelegramSimulator from './components/TelegramSimulator';
@@ -16,7 +17,34 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<'simulator' | 'crm' | 'materials' | 'code'>('simulator');
   const [userStatus, setUserStatus] = useState<UserStatus>('free');
   const [currentDay, setCurrentDay] = useState<number>(1);
+  const [lessons, setLessons] = useState<Lesson[]>(fallbackLessons);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch('/api/lessons')
+      .then(res => res.json())
+      .then(data => {
+        if (data.success && Array.isArray(data.data)) {
+          setLessons(data.data);
+        }
+      })
+      .catch(err => console.error('Failed to fetch lessons:', err));
+  }, []);
+
+  const handleUpdateLessons = async (newLessons: Lesson[]) => {
+    setLessons(newLessons);
+    try {
+      await fetch('/api/lessons', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lessons: newLessons })
+      });
+      showToast('✨ Текст занять успішно оновлено та синхронізовано!');
+    } catch (err) {
+      console.error('Failed to save lessons:', err);
+      showToast('❌ Помилка збереження програми на сервері');
+    }
+  };
 
   const showToast = (message: string) => {
     setToastMessage(message);
@@ -25,20 +53,73 @@ export default function App() {
     }, 4000);
   };
 
-  const handlePurchaseSuccess = (pkgId: UserStatus) => {
+  const handlePurchaseSuccess = async (pkgId: UserStatus) => {
     setUserStatus(pkgId);
     showToast(`🎉 Вітаємо! Доступ до пакету "${
       pkgId === 'base' ? 'Базовий' : pkgId === 'support' ? 'Супровід' : 'VIP'
     }" успішно активовано!`);
+
+    // Sync purchase with real Supabase database
+    try {
+      await fetch('/api/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          telegramId: '412054211',
+          username: '@tetiana_b',
+          status: pkgId,
+          currentDay: 1
+        })
+      });
+
+      await fetch('/api/leads', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          telegramId: '412054211',
+          packageName: pkgId,
+          status: 'success'
+        })
+      });
+    } catch (err) {
+      console.error('Failed to sync payment with Supabase:', err);
+    }
   };
 
-  const handleSimulateDayFromMaterials = (dayNum: number) => {
-    // If user is currently free, automatically upgrade them to Base for testing purposes, or let them see the block
+  const handleSetCurrentDay = async (dayNum: number) => {
+    setCurrentDay(dayNum);
+    if (userStatus !== 'free') {
+      try {
+        await fetch('/api/users/412054211/current-day', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ currentDay: dayNum })
+        });
+      } catch (err) {
+        console.error('Failed to sync day progress with Supabase:', err);
+      }
+    }
+  };
+
+  const handleSimulateDayFromMaterials = async (dayNum: number) => {
+    // If user is currently free, automatically upgrade them to Base for testing purposes
     if (userStatus === 'free') {
       showToast(`ℹ️ Для тестування активовано демо-підписку "Базовий"`);
       setUserStatus('base');
+      try {
+        await fetch('/api/users', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            telegramId: '412054211',
+            username: '@tetiana_b',
+            status: 'base',
+            currentDay: dayNum
+          })
+        });
+      } catch (e) {}
     }
-    setCurrentDay(dayNum);
+    await handleSetCurrentDay(dayNum);
     setActiveTab('simulator');
     showToast(`🚀 Заняття [День ${dayNum}] надіслано в симуляторі!`);
   };
@@ -154,8 +235,9 @@ export default function App() {
                 userStatus={userStatus}
                 setUserStatus={setUserStatus}
                 currentDay={currentDay}
-                setCurrentDay={setCurrentDay}
+                setCurrentDay={handleSetCurrentDay}
                 onPurchaseSuccess={handlePurchaseSuccess}
+                lessons={lessons}
               />
             )}
 
@@ -164,13 +246,19 @@ export default function App() {
                 userStatus={userStatus}
                 setUserStatus={setUserStatus}
                 currentDay={currentDay}
-                setCurrentDay={setCurrentDay}
+                setCurrentDay={handleSetCurrentDay}
+                onSwitchToSimulator={() => {
+                  setActiveTab('simulator');
+                  showToast('🚀 Практикум успішно синхронізовано з симулятором бота!');
+                }}
               />
             )}
 
             {activeTab === 'materials' && (
               <CourseMaterials 
                 onSimulateDay={handleSimulateDayFromMaterials}
+                lessons={lessons}
+                onUpdateLessons={handleUpdateLessons}
               />
             )}
 

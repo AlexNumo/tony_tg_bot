@@ -16,6 +16,7 @@ export interface User {
   id: string;
   telegramId: string;
   username: string;
+  phone?: string;
   status: UserStatus;
   joinDate: string;
   currentDay: number;
